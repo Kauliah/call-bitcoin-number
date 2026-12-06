@@ -47,3 +47,12 @@ if (LINE.includes("\n") || terminalPunctuation !== 1) {
 
 mkdirSync("/output", { recursive: true });
 writeFileSync("/output/entry.txt", LINE, "utf8");
+
+// Read-back check: confirm the file on disk is byte-identical to the
+// line we validated, so a silent write failure can never ship a
+// truncated or stale entry.
+import { readFileSync } from "node:fs";
+if (readFileSync("/output/entry.txt", "utf8") !== LINE) {
+  console.error("invalid entry: written file does not match the line");
+  process.exit(1);
+}
