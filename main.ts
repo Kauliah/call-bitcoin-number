@@ -16,7 +16,7 @@
 // +5% retracement, not a new leg down and not a V-shaped recovery,
 // because the trend is still down and no fresh catalyst has appeared.
 
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
 const LINE =
   "Bitcoin trades at $45,800 at 00:00 UTC on 8 December 2026 because the $3.7 billion liquidation flush that drove it to $41,034 on 5 December exhausted forced sellers, so dip-buyers defending the $42,000 level lift it back toward the $45,275 intraday high.";
@@ -26,33 +26,53 @@ const LINE =
 // loudly instead of writing an invalid entry. Decimal points inside
 // numbers (e.g. $3.7) are not sentence endings, so they are stripped
 // before counting terminal punctuation.
-const withoutDecimals = LINE.replace(/\d\.\d/g, "");
-const terminalPunctuation = (withoutDecimals.match(/[.!?]/g) ?? []).length;
-if (LINE.trim().length === 0) {
-  console.error("invalid entry: line is only whitespace");
-  process.exit(1);
-}
-if (LINE.length < 1 || LINE.length > 280) {
-  console.error(
-    `invalid entry: line is ${LINE.length} characters, must be 1-280`,
-  );
-  process.exit(1);
-}
-if (LINE.includes("\n") || terminalPunctuation !== 1) {
-  console.error(
-    "invalid entry: line must be a single sentence with exactly one terminal punctuation mark and no newline",
-  );
-  process.exit(1);
+function validateLine(line: string): void {
+  if (line.trim().length === 0) {
+    throw new Error("invalid entry: line is only whitespace");
+  }
+  if (line !== line.trim()) {
+    throw new Error("invalid entry: line has leading or trailing whitespace");
+  }
+  if (line.length < 1 || line.length > 280) {
+    throw new Error(
+      `invalid entry: line is ${line.length} characters, must be 1-280`,
+    );
+  }
+  if (line.includes("\n")) {
+    throw new Error("invalid entry: line must not contain a newline");
+  }
+  // UTF-8 round-trip: the line must survive an encode/decode unchanged.
+  if (Buffer.from(line, "utf8").toString("utf8") !== line) {
+    throw new Error("invalid entry: line is not clean UTF-8 text");
+  }
+  const withoutDecimals = line.replace(/\d\.\d/g, "");
+  const terminalPunctuation = (withoutDecimals.match(/[.!?]/g) ?? []).length;
+  if (terminalPunctuation !== 1) {
+    throw new Error(
+      "invalid entry: line must be a single sentence with exactly one terminal punctuation mark",
+    );
+  }
 }
 
-mkdirSync("/output", { recursive: true });
-writeFileSync("/output/entry.txt", LINE, "utf8");
+// Write the validated line and read it back, confirming the file on disk
+// is byte-identical to the line we validated, so a silent write failure
+// can never ship a truncated or stale entry.
+function writeEntry(line: string): void {
+  mkdirSync("/output", { recursive: true });
+  writeFileSync("/output/entry.txt", line, "utf8");
+  const onDisk = readFileSync("/output/entry.txt", "utf8");
+  if (onDisk !== line) {
+    throw new Error("invalid entry: written file does not match the line");
+  }
+  if (Buffer.byteLength(onDisk, "utf8") !== Buffer.byteLength(line, "utf8")) {
+    throw new Error("invalid entry: written file byte length differs");
+  }
+}
 
-// Read-back check: confirm the file on disk is byte-identical to the
-// line we validated, so a silent write failure can never ship a
-// truncated or stale entry.
-import { readFileSync } from "node:fs";
-if (readFileSync("/output/entry.txt", "utf8") !== LINE) {
-  console.error("invalid entry: written file does not match the line");
+try {
+  validateLine(LINE);
+  writeEntry(LINE);
+} catch (err) {
+  console.error(err instanceof Error ? err.message : String(err));
   process.exit(1);
 }
